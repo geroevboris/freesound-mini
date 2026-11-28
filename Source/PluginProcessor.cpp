@@ -298,6 +298,10 @@ public:
         if (favPrimary.existsAsFile())
             return favPrimary;
 
+        // ccMixter must never reuse a different format from an earlier preview.
+        if (soundId >= 1000000000)
+            return {};
+
         auto fallbackMp3 = getSampleFileFor (soundId, name, "mp3");
         if (fallbackMp3.existsAsFile())
             return fallbackMp3;
@@ -596,7 +600,7 @@ public:
                 auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                 .withConnectionTimeoutMs (20000)
                                 .withNumRedirectsToFollow (5)
-                                .withExtraHeaders (CCMixter::requestHeaders());
+                                .withExtraHeaders (CCMixter::requestHeaders (sound.sourcePageUrl));
                 int status = 0;
                 if (auto stream = mediaUrl.createInputStream (opts.withStatusCode (&status)))
                     if (status >= 200 && status < 300)
@@ -3642,14 +3646,18 @@ public:
             if (matchedRow >= 0)
                 table.repaintRow (matchedRow);
 
-            statusLabel.setText ("Saved Master " + savedFile.getFileExtension().toUpperCase() + ": " + savedFile.getFileName(),
+            statusLabel.setText ((matchedMeta.source == "ccmixter" ? "Saved audio " : "Saved Master ")
+                                     + savedFile.getFileExtension().toUpperCase() + ": " + savedFile.getFileName(),
                                  juce::dontSendNotification);
         }
         else
         {
             if (matchedRow >= 0)
                 table.repaintRow (matchedRow);
-            statusLabel.setText ("Master download failed. Check OAuth setup in (i).", juce::dontSendNotification);
+            statusLabel.setText (matchedMeta.source == "ccmixter"
+                                     ? "ccMixter audio download failed. Try the original page."
+                                     : "Master download failed. Check OAuth setup in (i).",
+                                 juce::dontSendNotification);
         }
     }
 
@@ -4518,7 +4526,9 @@ private:
         auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                            .withConnectionTimeoutMs (7000)
                            .withNumRedirectsToFollow (5)
-                           .withExtraHeaders (item.source == "ccmixter" ? CCMixter::requestHeaders() : juce::String());
+                           .withExtraHeaders (item.source == "ccmixter"
+                                                  ? CCMixter::requestHeaders (item.sourcePageUrl)
+                                                  : juce::String());
 
         if (auto stream = url.createInputStream (options))
         {
