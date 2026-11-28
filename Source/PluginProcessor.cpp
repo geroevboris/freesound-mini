@@ -3431,7 +3431,16 @@ public:
                 }
             }
 
-            filterAndAppendDiverseResults (results, newResults);
+            if (sourceMode == 2)
+            {
+                std::set<int> existing;
+                for (const auto& old : results) existing.insert (old.id);
+                for (const auto& item : newResults)
+                    if (existing.insert (item.id).second)
+                        results.push_back (item);
+            }
+            else
+                filterAndAppendDiverseResults (results, newResults);
 
             hasMorePages = more;
             isLoadingMore = false;
@@ -4046,6 +4055,9 @@ private:
 
         searchTokenSnapshot = proc.savedToken.trim();
         searchQuerySnapshot = searchInput.getText().trim();
+        ccContentSnapshot = ccContentBox.getSelectedId();
+        ccVoiceSnapshot = ccVoiceBox.getSelectedId();
+        ccStyleSnapshot = ccStyleBox.getSelectedId();
 
         bool minInf = false, maxInf = false;
         minDurSnapshot = sliderPosToSeconds (durRangeSlider.getMinValue(), minInf);
@@ -4057,13 +4069,13 @@ private:
         channelFilterSnapshot = channelBox.getSelectedId();
         typeFilterSnapshot = typeBox.getSelectedId();
 
-        if (searchTokenSnapshot.isEmpty())
+        if (sourceMode == 1 && searchTokenSnapshot.isEmpty())
         {
             openInfoOverlay (true);
             statusLabel.setText ("Please complete setup in (i) first!", juce::dontSendNotification);
             return;
         }
-        if (searchQuerySnapshot.isEmpty())
+        if (sourceMode == 1 && searchQuerySnapshot.isEmpty())
         {
             startPureRandomSearch();
             return;
@@ -4090,7 +4102,8 @@ private:
 
     void loadNextPageAsync()
     {
-        if (showingFavoritesOnly || similarSoundIdSnapshot > 0 || isLoadingMore || !hasMorePages || isThreadRunning())
+        if (showingFavoritesOnly || (sourceMode == 1 && similarSoundIdSnapshot > 0)
+            || isLoadingMore || !hasMorePages || isThreadRunning())
             return;
 
         isLoadingMore = true;
@@ -4322,7 +4335,10 @@ private:
 
         juce::URL url (item.previewUrl);
         auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                           .withConnectionTimeoutMs (7000);
+                           .withConnectionTimeoutMs (7000)
+                           .withNumRedirectsToFollow (5);
+        if (item.source == "ccmixter")
+            options = options.withExtraHeaders (CCMixter::requestHeaders());
 
         if (auto stream = url.createInputStream (options))
         {
@@ -4463,8 +4479,83 @@ private:
         }
     }
 
+    void runCCMixterSearch (bool append)
+    {
+        const int requestPage = currentPage;
+        auto request = [] (const juce::String& link) -> juce::var {
+            juce::URL url (link);
+            auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                               .withConnectionTimeoutMs (12000)
+                               .withNumRedirectsToFollow (5);
+            if (auto stream = url.createInputStream (options))
+                return juce::JSON::parse (stream->readEntireStreamAsString());
+            return {};
+        };
+
+        auto info = request (CCMixter::makeQueryUrl (searchQuerySnapshot,
+                                                    ccContentSnapshot, ccVoiceSnapshot, ccStyleSnapshot,
+                                                    requestPage));
+        if (threadShouldExit())
+            return;
+
+        juce::var fileData;
+        juce::StringArray ids;
+        const auto* entries = info.getArray();
+        if (entries != nullptr)
+            for (const auto& entry : *entries)
+            {
+                auto id = CCMixter::field (entry, { "upload_id", "id" });
+                if (id.isNotEmpty() && id.getIntValue() > 0)
+                    ids.add (id);
+            }
+
+        if (!ids.isEmpty())
+            fileData = request (CCMixter::makeQueryUrl ({}, 1, 1, 1, 1, true, ids.joinIntoString (",")));
+        if (threadShouldExit())
+            return;
+
+        auto parsed = CCMixter::parseUploads (info, fileData);
+        std::vector<SoundResult> batch;
+        batch.reserve (parsed.size());
+        for (auto& u : parsed)
+        {
+            SoundResult sound;
+            sound.source = "ccmixter";
+            sound.remoteId = u.remoteId;
+            sound.id = 1000000000 + u.remoteId; // cache namespace distinct from Freesound
+            sound.name = u.title.isNotEmpty() ? u.title : "ccMixter #" + juce::String (u.remoteId);
+            sound.username = u.author.isNotEmpty() ? u.author : u.username;
+            sound.sourcePageUrl = u.pageUrl;
+            sound.license = u.licenseUrl;
+            sound.duration = u.duration;
+            sound.previewUrl = u.audioUrl; // same exact audio URL is used for drag
+            sound.formatType = u.extension;
+            sound.tags.addTokens (u.tags, ",", "");
+            sound.localFile = proc.findExistingLocalFile (sound.id, sound.name, sound.formatType);
+            batch.push_back (std::move (sound));
+        }
+
+        bool more = entries != nullptr && entries->size() >= 35;
+        bool valid = entries != nullptr;
+        juce::Component::SafePointer<FreesoundMiniEditor> safeThis (this);
+        juce::MessageManager::callAsync ([safeThis, batch, append, more, valid]() {
+            if (safeThis == nullptr || safeThis->sourceMode != 2)
+                return;
+            if (!valid)
+                safeThis->applyStatusMessage ("ccMixter API unavailable. Check connection.");
+            else
+                safeThis->applySearchResults (batch, append, more);
+        });
+    }
+
     void run() override
     {
+        if (sourceMode == 2)
+        {
+            runCCMixterSearch (isPaginationFetch);
+            return;
+        }
+
         bool appendFlag = isPaginationFetch;
         std::vector<SoundResult> collected;
         bool more = false;
@@ -4605,6 +4696,7 @@ private:
 
     juce::String searchTokenSnapshot;
     juce::String searchQuerySnapshot;
+    int ccContentSnapshot = 1, ccVoiceSnapshot = 1, ccStyleSnapshot = 1;
     double minDurSnapshot = 0.0;
     double maxDurSnapshot = 30.0;
     bool maxIsInfinitySnapshot = false;
