@@ -6,6 +6,15 @@ on:
   workflow_dispatch:
 
 jobs:
+
+  api-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect public search API responses
+        run: python3 scripts/probe_public_api.py
+
   build-macos:
     runs-on: macos-latest
     steps:
