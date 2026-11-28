@@ -4672,19 +4672,22 @@ private:
     void runCCMixterSearch (bool append)
     {
         const int requestPage = currentPage;
-        auto request = [] (const juce::String& link) -> juce::var {
+        auto request = [] (const juce::String& link, int& statusCode) -> juce::var {
             juce::URL url (link);
             auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                .withConnectionTimeoutMs (12000)
-                               .withNumRedirectsToFollow (5);
+                               .withNumRedirectsToFollow (5)
+                               .withExtraHeaders (CCMixter::requestHeaders())
+                               .withStatusCode (&statusCode);
             if (auto stream = url.createInputStream (options))
                 return juce::JSON::parse (stream->readEntireStreamAsString());
             return {};
         };
 
+        int ccHttpStatus = 0;
         auto info = request (CCMixter::makeQueryUrl (searchQuerySnapshot,
                                                     ccContentSnapshot, ccVoiceSnapshot, ccStyleSnapshot,
-                                                    requestPage));
+                                                    requestPage), ccHttpStatus);
         if (threadShouldExit())
             return;
 
@@ -4703,7 +4706,11 @@ private:
         // Avoid a second network round trip when every result is playable.
         auto direct = CCMixter::parseUploads (info, {});
         if (!ids.isEmpty() && entries != nullptr && direct.size() < (size_t) entries->size())
-            fileData = request (CCMixter::makeQueryUrl ({}, 1, 1, 1, 1, true, ids.joinIntoString (",")));
+        {
+            int filesHttpStatus = 0;
+            fileData = request (CCMixter::makeQueryUrl ({}, 1, 1, 1, 1, true, ids.joinIntoString (",")),
+                                filesHttpStatus);
+        }
         if (threadShouldExit())
             return;
 
@@ -4730,12 +4737,18 @@ private:
 
         bool more = entries != nullptr && entries->size() >= 35;
         bool valid = entries != nullptr;
+        const int uploadCount = entries != nullptr ? entries->size() : 0;
         juce::Component::SafePointer<FreesoundMiniEditor> safeThis (this);
-        juce::MessageManager::callAsync ([safeThis, batch, append, more, valid]() {
+        juce::MessageManager::callAsync ([safeThis, batch, append, more, valid, uploadCount, ccHttpStatus]() {
             if (safeThis == nullptr || safeThis->sourceMode != 2)
                 return;
             if (!valid)
-                safeThis->applyStatusMessage ("ccMixter API unavailable. Check connection.");
+                safeThis->applyStatusMessage (ccHttpStatus > 0
+                    ? "ccMixter API HTTP " + juce::String (ccHttpStatus) + ". Check connection."
+                    : "ccMixter network/JSON error. Check connection.");
+            else if (uploadCount > 0 && batch.empty())
+                safeThis->applyStatusMessage ("ccMixter: " + juce::String (uploadCount)
+                                             + " uploads, no directly playable audio.");
             else
                 safeThis->applySearchResults (batch, append, more);
         });
@@ -4752,6 +4765,8 @@ private:
         bool appendFlag = isPaginationFetch;
         std::vector<SoundResult> collected;
         bool more = false;
+        int freesoundHttpStatus = 0;
+        bool freesoundInvalidJson = false;
 
         for (int attempt = 0; attempt < 2; ++attempt)
         {
@@ -4787,7 +4802,7 @@ private:
 
                 int pageToUse = isChaosRandom ? (1 + rng.nextInt (45)) : currentPage;
 
-                urlStr = "https://freesound.org/apiv2/search/text/?query=" + qParam
+                urlStr = "https://freesound.org/apiv2/search/?query=" + qParam
                        + "&filter=" + juce::URL::addEscapeChars (filterStr, true)
                        + sortParam
                        + "&token=" + juce::URL::addEscapeChars (searchTokenSnapshot, true)
@@ -4797,7 +4812,8 @@ private:
 
             juce::URL url (urlStr);
             auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                               .withConnectionTimeoutMs (10000);
+                               .withConnectionTimeoutMs (10000)
+                               .withStatusCode (&freesoundHttpStatus);
 
             juce::String response;
             if (auto stream = url.createInputStream (options))
@@ -4823,6 +4839,7 @@ private:
             }
             else
             {
+                freesoundInvalidJson = !response.isEmpty();
                 break;
             }
         }
@@ -4838,9 +4855,22 @@ private:
         }
 
         juce::Component::SafePointer<FreesoundMiniEditor> safeThis (this);
-        juce::MessageManager::callAsync ([safeThis]() {
-            if (safeThis != nullptr)
-                safeThis->applyStatusMessage ("No more results or check credentials in (i).");
+        juce::MessageManager::callAsync ([safeThis, freesoundHttpStatus, freesoundInvalidJson]() {
+            if (safeThis == nullptr || safeThis->sourceMode != 1)
+                return;
+            if (freesoundHttpStatus == 401 || freesoundHttpStatus == 403)
+                safeThis->applyStatusMessage ("Freesound HTTP " + juce::String (freesoundHttpStatus)
+                                              + ": check API key in (i).");
+            else if (freesoundHttpStatus == 429)
+                safeThis->applyStatusMessage ("Freesound HTTP 429: API rate limit reached.");
+            else if (freesoundHttpStatus >= 400)
+                safeThis->applyStatusMessage ("Freesound search HTTP " + juce::String (freesoundHttpStatus));
+            else if (freesoundInvalidJson)
+                safeThis->applyStatusMessage ("Freesound: unexpected response (not search JSON).");
+            else if (freesoundHttpStatus == 0)
+                safeThis->applyStatusMessage ("Freesound: network connection failed.");
+            else
+                safeThis->applyStatusMessage ("Freesound: no matching results.");
         });
     }
 
