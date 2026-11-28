@@ -13,6 +13,7 @@ requests = {
     "ccm-tag-35": "https://ccmixter.org/api/query?f=json&tags=acappella&type=all&limit=35",
     "ccm-reqtag-35": "https://ccmixter.org/api/query?f=json&reqtags=acappella&limit=35",
     "ccm-sort-3": "https://ccmixter.org/api/query?f=json&tags=acappella&type=all&limit=3&sort=date&ord=desc",
+    "ccm-page-2": "https://ccmixter.org/api/query?f=json&tags=acappella&type=all&limit=3&offset=3&sort=date&ord=desc",
     "ccm-female-3": "https://ccmixter.org/api/query?f=json&tags=acappella+female_vocals&type=all&limit=3",
     "ccm-files-by-id": "https://ccmixter.org/api/query?f=json&dataview=files&ids=69671",
     "fs-new-endpoint": "https://freesound.org/apiv2/search/?query=piano",
@@ -48,6 +49,24 @@ for name, url in requests.items():
                                     if any(name.endswith("." + e) for e in ["mp3","wav","flac","ogg","aiff","aif"]):
                                         good.append((name, urlsplit(url).scheme, urlsplit(url).netloc))
                             print("playable total:", len(good), "schemes:", dict(Counter(x[1] for x in good)), "audio extensions:", dict(Counter(x[0].rsplit(".",1)[-1] for x in good)), flush=True)
+                            if name == "ccm-tag-3":
+                                from urllib.request import Request
+                                first = next((file for upload in data for file in upload.get("files", [])
+                                              if file.get("file_name", "").lower().endswith(".mp3")
+                                              and file.get("download_url", "").startswith("https://")), None)
+                                if first:
+                                    link = first["download_url"]
+                                    try:
+                                        with urllib.request.urlopen(Request(link, headers={
+                                            "User-Agent": "FreesoundMini/1.0 (JUCE; ccMixter Query API)",
+                                            "Referer": data[0].get("file_page_url") or "https://ccmixter.org/",
+                                            "Range": "bytes=0-63",
+                                        }), timeout=12) as audio:
+                                            print("preview transfer HTTP", audio.status,
+                                                  "content-type", audio.headers.get("content-type"),
+                                                  "first bytes", len(audio.read(64)), flush=True)
+                                    except Exception as e:
+                                        print("preview transfer ERROR", type(e).__name__, str(e)[:100], flush=True)
                         for field in ["files", "file", "download_url", "file_url"]:
                             if field in row:
                                 v = row[field]
