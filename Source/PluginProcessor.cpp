@@ -1141,7 +1141,8 @@ public:
 
         d.peak = (peak > 0.0001f) ? peak : 1.0f;
         d.sampleRate = reader->sampleRate > 0.0 ? reader->sampleRate : 44100.0;
-        d.badge = analyzeAudioMusicalBadge (d.buffer, d.sampleRate, meta);
+        d.badge = meta.source == "ccmixter" ? juce::String()
+                                            : analyzeAudioMusicalBadge (d.buffer, d.sampleRate, meta);
         d.isPartial = false;
 
         storeDecodedPreview (meta.id, d);
@@ -4516,9 +4517,8 @@ private:
         juce::URL url (item.previewUrl);
         auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                            .withConnectionTimeoutMs (7000)
-                           .withNumRedirectsToFollow (5);
-        if (item.source == "ccmixter")
-            options = options.withExtraHeaders (CCMixter::requestHeaders());
+                           .withNumRedirectsToFollow (5)
+                           .withExtraHeaders (item.source == "ccmixter" ? CCMixter::requestHeaders() : juce::String());
 
         if (auto stream = url.createInputStream (options))
         {
@@ -4561,7 +4561,7 @@ private:
         if (mb.getSize() > 0 && proc.isSoundStillDesired (item.id))
         {
             DecodedPreviewData fullData;
-            if (proc.decodeMemoryBlockOffThread (mb, item, true, fullData))
+            if (proc.decodeMemoryBlockOffThread (mb, item, item.source != "ccmixter", fullData))
             {
                 fullData.isPartial = false;
                 proc.storeDecodedPreview (item.id, fullData);
