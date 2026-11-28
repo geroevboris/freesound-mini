@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <map>
 #include <vector>
+#include <initializer_list>
 
 // Lightweight ccMixter Query API adapter. No audio processing or extra dependencies.
 namespace CCMixter
@@ -81,6 +82,22 @@ namespace CCMixter
         return {};
     }
 
+    inline double parseDuration (juce::String value)
+    {
+        value = value.trim();
+        if (value.isEmpty())
+            return 0.0;
+        if (!value.containsChar (':'))
+            return juce::jmax (0.0, value.getDoubleValue());
+
+        juce::StringArray sections;
+        sections.addTokens (value, ":", "");
+        double seconds = 0.0;
+        for (const auto& part : sections)
+            seconds = seconds * 60.0 + part.getDoubleValue();
+        return juce::jmax (0.0, seconds);
+    }
+
     inline void considerFile (const juce::var& file, Upload& upload, int& bestRank)
     {
         auto url = normaliseUrl (field (file, { "download_url", "file_url", "url" }));
@@ -92,6 +109,8 @@ namespace CCMixter
             return;
         upload.audioUrl = url;
         upload.extension = extension;
+        if (upload.duration <= 0.0)
+            upload.duration = parseDuration (field (file, { "file_duration", "duration", "length" }));
         bestRank = rank;
     }
 
@@ -155,7 +174,7 @@ namespace CCMixter
             if (u.pageUrl.isEmpty() && u.username.isNotEmpty())
                 u.pageUrl = "https://ccmixter.org/files/" + u.username + "/" + juce::String (u.remoteId);
             u.tags = field (row, { "upload_tags", "tags" });
-            u.duration = field (row, { "file_duration", "duration" }).getDoubleValue();
+            u.duration = parseDuration (field (row, { "file_duration", "duration", "upload_duration" }));
 
             int rank = 100;
             if (auto* obj = row.getDynamicObject())
@@ -176,9 +195,11 @@ namespace CCMixter
         return parsed;
     }
 
-    inline juce::String requestHeaders()
+    inline juce::String requestHeaders (const juce::String& page = {})
     {
-        return "Referer: https://ccmixter.org/\r\n"
-               "User-Agent: FreesoundMini/1.0 (JUCE; ccMixter Query API)\r\n";
+        auto referer = page.startsWithIgnoreCase ("https://ccmixter.org/")
+                           ? page : juce::String ("https://ccmixter.org/");
+        return "Referer: " + referer + "\r\n"
+             + "User-Agent: FreesoundMini/1.0 (JUCE; ccMixter Query API)\r\n";
     }
 }
