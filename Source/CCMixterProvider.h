@@ -8,6 +8,10 @@
 // Lightweight ccMixter Query API adapter. No audio processing or extra dependencies.
 namespace CCMixter
 {
+    // ccMixter currently returns malformed oversized HTTP headers for large
+    // JSON result pages. Three uploads per request is verified to work.
+    static constexpr int pageSize = 3;
+
     struct Upload
     {
         int remoteId = 0;
@@ -139,7 +143,7 @@ namespace CCMixter
             url += "&tags=" + tags.joinIntoString ("+") + "&type=all";
         if (search.trim().isNotEmpty())
             url += "&search=" + juce::URL::addEscapeChars (search.trim(), true) + "&search_type=all";
-        url += "&limit=35&offset=" + juce::String (juce::jmax (0, page - 1) * 35)
+        url += "&limit=" + juce::String (pageSize) + "&offset=" + juce::String (juce::jmax (0, page - 1) * pageSize)
              + "&sort=date&ord=desc";
         return url;
     }
