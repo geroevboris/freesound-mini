@@ -2,7 +2,7 @@ name: Build VST3 for macOS
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "feature/ccmixter-source" ]
   workflow_dispatch:
 
 jobs:
