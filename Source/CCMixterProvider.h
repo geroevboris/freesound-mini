@@ -118,8 +118,11 @@ namespace CCMixter
                                       int style, int page, bool filesView = false,
                                       const juce::String& ids = {})
     {
-        juce::String url = "https://ccmixter.org/api/query?f=json&dataview="
-                         + juce::String (filesView ? "files" : "info");
+        // The default view returns complete result sets including each upload's files[].
+        // dataview=info is intended for upload details and truncates broad searches.
+        juce::String url = "https://ccmixter.org/api/query?f=json";
+        if (filesView)
+            url += "&dataview=files";
         if (ids.isNotEmpty())
             return url + "&ids=" + juce::URL::addEscapeChars (ids, true);
 
@@ -153,9 +156,20 @@ namespace CCMixter
         {
             for (const auto& f : *files)
             {
-                int id = field (f, { "upload_id", "file_upload_id", "id" }).getIntValue();
-                if (id > 0)
-                    extraFiles[id].push_back (f);
+                int id = field (f, { "upload_id", "file_upload_id", "file_upload", "id" }).getIntValue();
+                if (id <= 0)
+                    continue;
+                if (auto* obj = f.getDynamicObject())
+                {
+                    auto nested = obj->getProperty ("files");
+                    if (auto* inner = nested.getArray())
+                    {
+                        for (const auto& item : *inner)
+                            extraFiles[id].push_back (item);
+                        continue;
+                    }
+                }
+                extraFiles[id].push_back (f);
             }
         }
 
