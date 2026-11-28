@@ -4735,7 +4735,7 @@ private:
             batch.push_back (std::move (sound));
         }
 
-        bool more = entries != nullptr && entries->size() >= 35;
+        bool more = entries != nullptr && entries->size() >= CCMixter::pageSize;
         bool valid = entries != nullptr;
         const int uploadCount = entries != nullptr ? entries->size() : 0;
         juce::Component::SafePointer<FreesoundMiniEditor> safeThis (this);
