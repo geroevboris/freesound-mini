@@ -4527,12 +4527,14 @@ private:
         size_t nextPartialThreshold = 65536;
 
         juce::URL url (item.previewUrl);
+        int previewHttpStatus = 0;
         auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                            .withConnectionTimeoutMs (7000)
                            .withNumRedirectsToFollow (5)
                            .withExtraHeaders (item.source == "ccmixter"
                                                   ? CCMixter::requestHeaders (item.sourcePageUrl)
-                                                  : juce::String());
+                                                  : juce::String())
+                           .withStatusCode (&previewHttpStatus);
 
         if (auto stream = url.createInputStream (options))
         {
@@ -4572,11 +4574,13 @@ private:
             }
         }
 
+        bool previewDecoded = false;
         if (mb.getSize() > 0 && proc.isSoundStillDesired (item.id))
         {
             DecodedPreviewData fullData;
             if (proc.decodeMemoryBlockOffThread (mb, item, item.source != "ccmixter", fullData))
             {
+                previewDecoded = true;
                 fullData.isPartial = false;
                 proc.storeDecodedPreview (item.id, fullData);
                 proc.storeRamCachedMp3 (item.id, mb);
@@ -4593,6 +4597,24 @@ private:
             }
         }
 
+        if (!previewDecoded && proc.activePreviewSoundId.load() == item.id)
+        {
+            juce::Component::SafePointer<FreesoundMiniEditor> safeThis (this);
+            const auto failedId = item.id;
+            const auto errorStatus = previewHttpStatus;
+            const auto receivedBytes = mb.getSize();
+            juce::MessageManager::callAsync ([safeThis, failedId, errorStatus, receivedBytes]() {
+                if (safeThis == nullptr || safeThis->proc.activePreviewSoundId.load() != failedId)
+                    return;
+                juce::String status = receivedBytes > 0 ? "Preview codec/decoding error."
+                                      : errorStatus == 401 || errorStatus == 403
+                                        ? "Preview HTTP " + juce::String (errorStatus) + ": access denied."
+                                      : errorStatus >= 400
+                                        ? "Preview HTTP " + juce::String (errorStatus) + "."
+                                        : "Preview network error (no audio bytes).";
+                safeThis->statusLabel.setText (status, juce::dontSendNotification);
+            });
+        }
         proc.unmarkSoundInFlight (item.id);
     }
 
