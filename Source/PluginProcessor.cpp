@@ -1980,7 +1980,7 @@ public:
             addAndMakeVisible (licenseLink);
         }
 
-        similarBtn.setButtonText ("Show Similar Sounds");
+        similarBtn.setButtonText (sound.source == "ccmixter" ? "Open on ccMixter" : "Show Similar Sounds");
         similarBtn.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1d2b24));
         similarBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff52b788));
         similarBtn.onClick = [this] {
@@ -1988,7 +1988,9 @@ public:
             auto cb = onSimilarClick;
             if (auto* callout = findParentComponentOfClass<juce::CallOutBox>())
                 callout->dismiss();
-            if (cb)
+            if (sCopy.source == "ccmixter")
+                juce::URL (sCopy.sourcePageUrl).launchInDefaultBrowser();
+            else if (cb)
                 cb (sCopy);
         };
         addAndMakeVisible (similarBtn);
@@ -2027,7 +2029,7 @@ public:
         g.drawText (sound.name, pad, 8, w, 16, juce::Justification::centredLeft, true);
 
         g.setColour (juce::Colours::grey);
-        g.drawText ("@" + (sound.username.isNotEmpty() ? sound.username : "unknown") + " | #" + juce::String (sound.id),
+        g.drawText ("@" + (sound.username.isNotEmpty() ? sound.username : "unknown") + " | #" + juce::String (sound.remoteId > 0 ? sound.remoteId : sound.id),
                     pad, 25, w, 15, juce::Justification::centredLeft, true);
 
         juce::String specs = (sound.formatType.isNotEmpty() ? sound.formatType.toUpperCase() : "AUDIO");
@@ -3423,15 +3425,22 @@ public:
         if (e.mods.isPopupMenu())
         {
             juce::PopupMenu m;
-            m.addItem (1, "Show Similar Sounds");
-            m.addItem (2, "Open on Freesound.org");
+            if (item.source == "ccmixter")
+                m.addItem (2, "Open on ccMixter.org");
+            else
+            {
+                m.addItem (1, "Show Similar Sounds");
+                m.addItem (2, "Open on Freesound.org");
+            }
 
             m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (e.getScreenX(), e.getScreenY(), 2, 2)),
                              [this, item] (int res) {
                                  if (res == 1)
                                      startSimilarSearchWithPinnedRef (item);
                                  else if (res == 2 && item.id > 0)
-                                     juce::URL ("https://freesound.org/s/" + juce::String (item.id) + "/").launchInDefaultBrowser();
+                                     juce::URL (item.sourcePageUrl.isNotEmpty() ? item.sourcePageUrl
+                                                                      : "https://freesound.org/s/" + juce::String (item.id) + "/")
+                                         .launchInDefaultBrowser();
                              });
             return;
         }
@@ -3644,8 +3653,102 @@ public:
     }
 
 private:
+    void updateSourceControls()
+    {
+        const bool cc = sourceMode == 2;
+        apiStatusBadge.setVisible (!cc);
+        channelBox.setVisible (!cc);
+        typeBox.setVisible (!cc);
+        durRangeSlider.setVisible (!cc);
+        durValueLabel.setVisible (!cc);
+        tagMenuButton.setVisible (!cc);
+        randomDiceButton.setVisible (!cc);
+        backHistoryButton.setVisible (!cc);
+        ccContentBox.setVisible (cc);
+        ccVoiceBox.setVisible (cc);
+        ccStyleBox.setVisible (cc);
+        searchInput.setTextToShowWhenEmpty (cc ? "Search vocals (or leave blank)..." : "Search sounds (press Enter)...",
+                                            juce::Colours::grey);
+        resized();
+    }
+
+    void switchSource (int newSource)
+    {
+        if (newSource != 1 && newSource != 2)
+            return;
+        if (newSource == sourceMode)
+            return;
+
+        if (isThreadRunning() && !stopThread (4000))
+        {
+            sourceBox.setSelectedId (sourceMode, juce::dontSendNotification);
+            statusLabel.setText ("Search still stopping. Try switching again.", juce::dontSendNotification);
+            return;
+        }
+        proc.updateDesiredPrefetchWindow ({});
+        prefetchPool.removeAllJobs (false, 200);
+        syncStateToProcessor(); // Save the outgoing browser before restoring the other.
+        proc.prepareForNewSelection (0);
+        refreshWaveformFromProcessor();
+        playPauseButton.setActiveState (false);
+
+        sourceMode = newSource;
+        {
+            const juce::ScopedLock sl (proc.stateLock);
+            if (newSource == 2)
+            {
+                results = proc.persistedCCResults;
+                currentPage = proc.persistedCCPage;
+                hasMorePages = proc.persistedCCHasMore;
+                lastTriggeredRow = proc.persistedCCSelectedRow;
+                searchInput.setText (proc.persistedCCQuery, false);
+            }
+            else
+            {
+                results = proc.persistedResults;
+                currentPage = proc.persistedCurrentPage;
+                hasMorePages = proc.persistedHasMorePages;
+                lastTriggeredRow = proc.persistedSelectedRow;
+                searchInput.setText (proc.persistedQuery, false);
+            }
+        }
+        showingFavoritesOnly = false;
+        favFilterButton.setActiveState (false);
+        hasPinnedReference = false;
+        similarSoundIdSnapshot = 0;
+        isLoadingMore = false;
+        isPaginationFetch = false;
+        updateSourceControls();
+        table.updateContent();
+        if (!results.empty())
+        {
+            int row = juce::jlimit (0, (int) results.size() - 1, lastTriggeredRow);
+            lastTriggeredRow = -1;
+            table.selectRow (row, false, true);
+        }
+        syncStateToProcessor();
+        statusLabel.setText (newSource == 2 ? "ccMixter - no account required" : "Freesound",
+                             juce::dontSendNotification);
+    }
+
     void openInfoOverlay (bool openInSetupIfNoOAuth)
     {
+        if (sourceMode == 2)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon,
+                "ccMixter - Quick Guide",
+                "No API key or login required.\n\n"
+                "1. Choose A Cappellas, Spoken or All.\n"
+                "2. Refine with Female/Male and optional Style.\n"
+                "3. Press Enter to search, or leave the search field blank.\n"
+                "4. Use arrows to audition. Drag waveform or rows to Ableton.\n"
+                "5. Only directly playable audio is listed. ZIP-only entries are hidden.\n"
+                "6. The exact audio file previewed is the file dragged.\n"
+                "7. Click the sample info icon for author and CC license.\n\n"
+                "Read docs/CCMIXTER.md in the repository for details.",
+                "OK", this);
+            return;
+        }
         if (infoOverlay != nullptr)
         {
             infoOverlay->refreshFromProcessor (openInSetupIfNoOAuth);
@@ -3728,6 +3831,8 @@ private:
 
     void pushCurrentStateToHistory()
     {
+        if (sourceMode == 2)
+            return; // Browsing state persists; the Freesound history stays untouched.
         const juce::ScopedLock sl (resultsLock);
         if (results.empty())
             return;
@@ -4048,6 +4153,9 @@ private:
                 stopThread (2000);
 
             auto favs = proc.getFavoriteSoundsList();
+            favs.erase (std::remove_if (favs.begin(), favs.end(), [this] (const SoundResult& s) {
+                return (s.source == "ccmixter") != (sourceMode == 2);
+            }), favs.end());
             {
                 const juce::ScopedLock sl (resultsLock);
                 results = favs;
@@ -4061,7 +4169,7 @@ private:
         }
         else
         {
-            if (searchInput.getText().trim().isNotEmpty())
+            if (sourceMode == 2 || searchInput.getText().trim().isNotEmpty())
                 startNewSearch (false);
             else
                 startPureRandomSearch();
