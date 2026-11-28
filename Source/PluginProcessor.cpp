@@ -3804,7 +3804,7 @@ private:
         if (showingFavoritesOnly)
             return;
 
-        if (searchInput.getText().trim().isNotEmpty() || !results.empty())
+        if (sourceMode == 2 || searchInput.getText().trim().isNotEmpty() || !results.empty())
             startNewSearch (false);
     }
 
@@ -4699,7 +4699,10 @@ private:
                     ids.add (id);
             }
 
-        if (!ids.isEmpty())
+        // The info view sometimes already contains all audio file metadata.
+        // Avoid a second network round trip when every result is playable.
+        auto direct = CCMixter::parseUploads (info, {});
+        if (!ids.isEmpty() && entries != nullptr && direct.size() < (size_t) entries->size())
             fileData = request (CCMixter::makeQueryUrl ({}, 1, 1, 1, 1, true, ids.joinIntoString (",")));
         if (threadShouldExit())
             return;
