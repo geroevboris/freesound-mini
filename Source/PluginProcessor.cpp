@@ -8,11 +8,15 @@
 #include <map>
 #include <set>
 #include <atomic>
+#include "CCMixterProvider.h"
 
 //==============================================================================
 struct SoundResult
 {
-    int id = 0;
+    int id = 0; // namespaced cache id (ccMixter: 1000000000 + remote id)
+    int remoteId = 0;
+    juce::String source = "freesound";
+    juce::String sourcePageUrl;
     juce::String name;
     double duration = 0.0;
     juce::String previewUrl;
@@ -268,14 +272,20 @@ public:
     {
         auto baseName = juce::File::createLegalFileName (stripKnownAudioExtension (name));
         auto ext = cleanExtension (formatType);
-        return sampleDirectory.getChildFile (juce::String (soundId) + "_" + baseName + "." + ext);
+        auto folder = soundId >= 1000000000 ? sampleDirectory.getChildFile ("ccMixter") : sampleDirectory;
+        folder.createDirectory();
+        auto visibleId = soundId >= 1000000000 ? soundId - 1000000000 : soundId;
+        return folder.getChildFile (juce::String (visibleId) + "_" + baseName + "." + ext);
     }
 
     juce::File getFavoriteFileFor (int soundId, const juce::String& name, const juce::String& formatType) const
     {
         auto baseName = juce::File::createLegalFileName (stripKnownAudioExtension (name));
         auto ext = cleanExtension (formatType);
-        return getFavoritesDirectory().getChildFile (juce::String (soundId) + "_" + baseName + "." + ext);
+        auto folder = soundId >= 1000000000 ? getFavoritesDirectory().getChildFile ("ccMixter") : getFavoritesDirectory();
+        folder.createDirectory();
+        auto visibleId = soundId >= 1000000000 ? soundId - 1000000000 : soundId;
+        return folder.getChildFile (juce::String (visibleId) + "_" + baseName + "." + ext);
     }
 
     juce::File findExistingLocalFile (int soundId, const juce::String& name, const juce::String& formatType) const
@@ -576,6 +586,36 @@ public:
 
         sampleDirectory.createDirectory();
 
+        // For ccMixter, the previewed file IS the dragged file; no master substitution.
+        if (sound.source == "ccmixter")
+        {
+            juce::MemoryBlock audio;
+            if (!getRamCachedMp3 (sound.id, audio) && sound.previewUrl.isNotEmpty())
+            {
+                juce::URL mediaUrl (sound.previewUrl);
+                auto opts = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                .withConnectionTimeoutMs (20000)
+                                .withNumRedirectsToFollow (5)
+                                .withExtraHeaders (CCMixter::requestHeaders());
+                int status = 0;
+                if (auto stream = mediaUrl.createInputStream (opts.withStatusCode (&status)))
+                    if (status >= 200 && status < 300)
+                        stream->readIntoMemoryBlock (audio);
+            }
+            if (audio.getSize() > 256)
+            {
+                auto target = getSampleFileFor (sound.id, sound.name, sound.formatType);
+                if (target.replaceWithData (audio.getData(), audio.getSize()))
+                {
+                    sound.localFile = target;
+                    if (currentSampleMeta.id == sound.id)
+                        currentSampleMeta.localFile = target;
+                    return target;
+                }
+            }
+            return {};
+        }
+
         if (hasValidOAuth())
         {
             juce::MemoryBlock masterData;
@@ -704,6 +744,9 @@ public:
     {
         juce::ValueTree child ("Sound");
         child.setProperty ("id", item.id, nullptr);
+        child.setProperty ("remoteId", item.remoteId, nullptr);
+        child.setProperty ("source", item.source, nullptr);
+        child.setProperty ("sourcePageUrl", item.sourcePageUrl, nullptr);
         child.setProperty ("name", item.name, nullptr);
         child.setProperty ("duration", item.duration, nullptr);
         child.setProperty ("previewUrl", item.previewUrl, nullptr);
@@ -725,6 +768,9 @@ public:
     {
         SoundResult r;
         r.id = (int) c.getProperty ("id", 0);
+        r.remoteId = (int) c.getProperty ("remoteId", r.id);
+        r.source = c.getProperty ("source", "freesound").toString();
+        r.sourcePageUrl = c.getProperty ("sourcePageUrl", "").toString();
         r.name = c.getProperty ("name", "").toString();
         r.duration = (double) c.getProperty ("duration", 0.0);
         r.previewUrl = c.getProperty ("previewUrl", "").toString();
@@ -894,6 +940,14 @@ public:
         tree.setProperty ("norm", useNormalization, nullptr);
         tree.setProperty ("showingFavs", persistedShowingFavs, nullptr);
         tree.setProperty ("selectedRow", persistedSelectedRow, nullptr);
+        tree.setProperty ("sourceId", persistedSourceId, nullptr);
+        tree.setProperty ("ccQuery", persistedCCQuery, nullptr);
+        tree.setProperty ("ccContent", persistedCCContent, nullptr);
+        tree.setProperty ("ccVoice", persistedCCVoice, nullptr);
+        tree.setProperty ("ccStyle", persistedCCStyle, nullptr);
+        tree.setProperty ("ccPage", persistedCCPage, nullptr);
+        tree.setProperty ("ccHasMore", persistedCCHasMore, nullptr);
+        tree.setProperty ("ccSelectedRow", persistedCCSelectedRow, nullptr);
         tree.setProperty ("currentPage", persistedCurrentPage, nullptr);
         tree.setProperty ("hasMorePages", persistedHasMorePages, nullptr);
 
@@ -905,6 +959,15 @@ public:
                 resNode.appendChild (soundToValueTree (persistedResults[(size_t) i]), nullptr);
         }
         tree.appendChild (resNode, nullptr);
+
+        juce::ValueTree ccNode ("CCResults");
+        {
+            const juce::ScopedLock sl (stateLock);
+            int limit = std::min ((int) persistedCCResults.size(), 120);
+            for (int i = 0; i < limit; ++i)
+                ccNode.appendChild (soundToValueTree (persistedCCResults[(size_t) i]), nullptr);
+        }
+        tree.appendChild (ccNode, nullptr);
 
         if (auto xml = tree.createXml())
             copyXmlToBinary (*xml, destData);
@@ -948,6 +1011,14 @@ public:
                 useNormalization = (bool) tree.getProperty ("norm", true);
                 persistedShowingFavs = (bool) tree.getProperty ("showingFavs", false);
                 persistedSelectedRow = (int) tree.getProperty ("selectedRow", -1);
+                persistedSourceId = juce::jlimit (1, 2, (int) tree.getProperty ("sourceId", 1));
+                persistedCCQuery = tree.getProperty ("ccQuery", "").toString();
+                persistedCCContent = (int) tree.getProperty ("ccContent", 1);
+                persistedCCVoice = (int) tree.getProperty ("ccVoice", 1);
+                persistedCCStyle = (int) tree.getProperty ("ccStyle", 1);
+                persistedCCPage = (int) tree.getProperty ("ccPage", 1);
+                persistedCCHasMore = (bool) tree.getProperty ("ccHasMore", false);
+                persistedCCSelectedRow = (int) tree.getProperty ("ccSelectedRow", -1);
                 persistedCurrentPage = (int) tree.getProperty ("currentPage", 1);
                 persistedHasMorePages = (bool) tree.getProperty ("hasMorePages", false);
 
@@ -960,6 +1031,14 @@ public:
                         persistedResults.push_back (valueTreeToSound (resNode.getChild (i)));
                 }
 
+                auto ccNode = tree.getChildWithName ("CCResults");
+                if (ccNode.isValid())
+                {
+                    const juce::ScopedLock sl (stateLock);
+                    persistedCCResults.clear();
+                    for (int i = 0; i < ccNode.getNumChildren(); ++i)
+                        persistedCCResults.push_back (valueTreeToSound (ccNode.getChild (i)));
+                }
                 saveGlobalSettings();
             }
         }
@@ -1227,6 +1306,12 @@ public:
     bool persistedHasMorePages = false;
     bool persistedShowingFavs = false;
     int persistedSelectedRow = -1;
+    int persistedSourceId = 1;
+    juce::String persistedCCQuery;
+    int persistedCCContent = 1, persistedCCVoice = 1, persistedCCStyle = 1;
+    int persistedCCPage = 1, persistedCCSelectedRow = -1;
+    bool persistedCCHasMore = false;
+    std::vector<SoundResult> persistedCCResults;
 
 private:
     void updateGainInternal()
@@ -4348,6 +4433,8 @@ private:
 
             SoundResult r;
             r.id = static_cast<int> (elem["id"]);
+            r.remoteId = r.id;
+            r.sourcePageUrl = "https://freesound.org/s/" + juce::String (r.id) + "/";
             r.name = elem["name"].toString();
             r.duration = static_cast<double> (elem["duration"]);
             r.username = elem["username"].toString();
