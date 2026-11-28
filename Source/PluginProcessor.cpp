@@ -3088,6 +3088,8 @@ public:
 
         if (sourceMode == 1 && !proc.isReadyToUse())
             openInfoOverlay (true);
+        else if (sourceMode == 2 && results.empty())
+            startNewSearch (false); // Browse A Cappellas automatically on first entry.
     }
 
     ~FreesoundMiniEditor() override
@@ -3738,6 +3740,8 @@ private:
         syncStateToProcessor();
         statusLabel.setText (newSource == 2 ? "ccMixter - no account required" : "Freesound",
                              juce::dontSendNotification);
+        if (results.empty() && (newSource == 2 || searchInput.getText().isNotEmpty()))
+            startNewSearch (false);
     }
 
     void openInfoOverlay (bool openInSetupIfNoOAuth)
