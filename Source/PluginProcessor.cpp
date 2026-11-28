@@ -2788,6 +2788,7 @@ public:
     {
         setLookAndFeel (&modernLF);
         setWantsKeyboardFocus (true);
+        sourceMode = proc.persistedSourceId;
 
         if (proc.savedToken.isEmpty() || proc.oauthAccessToken.isEmpty())
             proc.loadGlobalSettings();
@@ -2797,6 +2798,12 @@ public:
             openInfoOverlay (true);
         };
         addAndMakeVisible (apiStatusBadge);
+
+        sourceBox.addItem ("Freesound", 1);
+        sourceBox.addItem ("ccMixter", 2);
+        sourceBox.setSelectedId (sourceMode, juce::dontSendNotification);
+        sourceBox.onChange = [this] { switchSource (sourceBox.getSelectedId()); };
+        addAndMakeVisible (sourceBox);
 
         folderControl.onChooseFolder = [this] {
             fileChooser = std::make_unique<juce::FileChooser> ("Choose Sample Folder",
@@ -2867,6 +2874,30 @@ public:
             triggerAutoSearchFromFilter();
         };
         addAndMakeVisible (typeBox);
+
+        ccContentBox.addItem ("A Cappellas", 1);
+        ccContentBox.addItem ("Spoken", 2);
+        ccContentBox.addItem ("All", 3);
+        ccContentBox.setSelectedId (proc.persistedCCContent, juce::dontSendNotification);
+        ccContentBox.onChange = [this] { triggerAutoSearchFromFilter(); };
+        addAndMakeVisible (ccContentBox);
+
+        ccVoiceBox.addItem ("All Voices", 1);
+        ccVoiceBox.addItem ("Female", 2);
+        ccVoiceBox.addItem ("Male", 3);
+        ccVoiceBox.setSelectedId (proc.persistedCCVoice, juce::dontSendNotification);
+        ccVoiceBox.onChange = [this] { triggerAutoSearchFromFilter(); };
+        addAndMakeVisible (ccVoiceBox);
+
+        ccStyleBox.addItem ("Any Style", 1);
+        ccStyleBox.addItem ("Soul", 2);
+        ccStyleBox.addItem ("Jazz", 3);
+        ccStyleBox.addItem ("Hip-Hop", 4);
+        ccStyleBox.addItem ("Downtempo", 5);
+        ccStyleBox.addItem ("Ambient", 6);
+        ccStyleBox.setSelectedId (proc.persistedCCStyle, juce::dontSendNotification);
+        ccStyleBox.onChange = [this] { triggerAutoSearchFromFilter(); };
+        addAndMakeVisible (ccStyleBox);
 
         durRangeSlider.setSliderStyle (juce::Slider::TwoValueHorizontal);
         durRangeSlider.setRange (0.0, 100.0, 0.1);
@@ -3011,13 +3042,26 @@ public:
 
         {
             const juce::ScopedLock sl (proc.stateLock);
-            results = proc.persistedResults;
-            currentPage = proc.persistedCurrentPage;
-            hasMorePages = proc.persistedHasMorePages;
-            showingFavoritesOnly = proc.persistedShowingFavs;
-            lastTriggeredRow = proc.persistedSelectedRow;
+            if (sourceMode == 2)
+            {
+                results = proc.persistedCCResults;
+                currentPage = proc.persistedCCPage;
+                hasMorePages = proc.persistedCCHasMore;
+                lastTriggeredRow = proc.persistedCCSelectedRow;
+            }
+            else
+            {
+                results = proc.persistedResults;
+                currentPage = proc.persistedCurrentPage;
+                hasMorePages = proc.persistedHasMorePages;
+                showingFavoritesOnly = proc.persistedShowingFavs;
+                lastTriggeredRow = proc.persistedSelectedRow;
+            }
         }
         favFilterButton.setActiveState (showingFavoritesOnly);
+        updateSourceControls();
+        if (sourceMode == 2)
+            searchInput.setText (proc.persistedCCQuery, false);
         table.updateContent();
         if (lastTriggeredRow >= 0 && lastTriggeredRow < getNumRows())
             table.selectRow (lastTriggeredRow, false, true);
@@ -3035,7 +3079,7 @@ public:
         setResizeLimits (370, 540, 1100, 1200);
         setSize (400, 620);
 
-        if (!proc.isReadyToUse())
+        if (sourceMode == 1 && !proc.isReadyToUse())
             openInfoOverlay (true);
     }
 
@@ -3104,6 +3148,7 @@ public:
         folderControl.setBounds (topBar.removeFromRight (56));
         topBar.removeFromRight (6);
         apiStatusBadge.setBounds (topBar.removeFromLeft (115));
+        sourceBox.setBounds (topBar.removeFromRight (130));
 
         area.removeFromTop (8);
 
@@ -3123,13 +3168,24 @@ public:
         area.removeFromTop (6);
 
         auto filterRow = area.removeFromTop (24);
-        channelBox.setBounds (filterRow.removeFromLeft (72));
-        filterRow.removeFromLeft (5);
-        typeBox.setBounds (filterRow.removeFromLeft (86));
-        filterRow.removeFromLeft (6);
-        durValueLabel.setBounds (filterRow.removeFromRight (88));
-        filterRow.removeFromRight (4);
-        durRangeSlider.setBounds (filterRow);
+        if (sourceMode == 2)
+        {
+            ccContentBox.setBounds (filterRow.removeFromLeft (116));
+            filterRow.removeFromLeft (5);
+            ccVoiceBox.setBounds (filterRow.removeFromLeft (102));
+            filterRow.removeFromLeft (5);
+            ccStyleBox.setBounds (filterRow);
+        }
+        else
+        {
+            channelBox.setBounds (filterRow.removeFromLeft (72));
+            filterRow.removeFromLeft (5);
+            typeBox.setBounds (filterRow.removeFromLeft (86));
+            filterRow.removeFromLeft (6);
+            durValueLabel.setBounds (filterRow.removeFromRight (88));
+            filterRow.removeFromRight (4);
+            durRangeSlider.setBounds (filterRow);
+        }
 
         area.removeFromTop (8);
 
@@ -3343,7 +3399,8 @@ public:
         if (lastRowSelected >= 0 && lastRowSelected != lastTriggeredRow)
         {
             lastTriggeredRow = lastRowSelected;
-            proc.persistedSelectedRow = lastRowSelected;
+            if (sourceMode == 2) proc.persistedCCSelectedRow = lastRowSelected;
+            else                 proc.persistedSelectedRow = lastRowSelected;
             if (!isPitchLocked)
                 pitchSlider.setValue (0.0, juce::dontSendNotification);
             triggerPreviewInRamOrPlay (lastRowSelected);
@@ -3642,16 +3699,31 @@ private:
     void syncStateToProcessor()
     {
         const juce::ScopedLock sl (proc.stateLock);
-        proc.persistedResults = results;
-        proc.persistedQuery = searchInput.getText().trim();
-        proc.persistedMinSlider = durRangeSlider.getMinValue();
-        proc.persistedMaxSlider = durRangeSlider.getMaxValue();
-        proc.persistedChannelId = channelBox.getSelectedId();
-        proc.persistedTypeId = typeBox.getSelectedId();
-        proc.persistedCurrentPage = currentPage;
-        proc.persistedHasMorePages = hasMorePages;
-        proc.persistedShowingFavs = showingFavoritesOnly;
-        proc.persistedSelectedRow = lastTriggeredRow;
+        proc.persistedSourceId = sourceMode;
+        if (sourceMode == 2)
+        {
+            proc.persistedCCResults = results;
+            proc.persistedCCQuery = searchInput.getText().trim();
+            proc.persistedCCContent = ccContentBox.getSelectedId();
+            proc.persistedCCVoice = ccVoiceBox.getSelectedId();
+            proc.persistedCCStyle = ccStyleBox.getSelectedId();
+            proc.persistedCCPage = currentPage;
+            proc.persistedCCHasMore = hasMorePages;
+            proc.persistedCCSelectedRow = lastTriggeredRow;
+        }
+        else
+        {
+            proc.persistedResults = results;
+            proc.persistedQuery = searchInput.getText().trim();
+            proc.persistedMinSlider = durRangeSlider.getMinValue();
+            proc.persistedMaxSlider = durRangeSlider.getMaxValue();
+            proc.persistedChannelId = channelBox.getSelectedId();
+            proc.persistedTypeId = typeBox.getSelectedId();
+            proc.persistedCurrentPage = currentPage;
+            proc.persistedHasMorePages = hasMorePages;
+            proc.persistedShowingFavs = showingFavoritesOnly;
+            proc.persistedSelectedRow = lastTriggeredRow;
+        }
     }
 
     void pushCurrentStateToHistory()
@@ -4656,6 +4728,9 @@ private:
     juce::ThreadPool prefetchPool { 3 };
 
     ApiStatusBadge apiStatusBadge;
+    juce::ComboBox sourceBox;
+    juce::ComboBox ccContentBox, ccVoiceBox, ccStyleBox;
+    int sourceMode = 1;
 
     IconButton backHistoryButton { IconButton::BackArrow };
     juce::TextEditor searchInput;
