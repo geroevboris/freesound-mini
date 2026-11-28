@@ -48,6 +48,6 @@ This branch is experimental and needs macOS/Ableton testing after CI compilation
 - [ ] License and author link open the correct ccMixter upload
 - [ ] Ableton project reopens to the previously selected source and search
 
-**API caveat:** The old ccHost API is not perfectly uniform across uploads. This version uses `dataview=info` plus `dataview=files` in a batched request. Uploads without a usable direct audio link are omitted rather than shown as broken results. If a real ccMixter search returns no audio despite visible tracks on the website, please provide the search terms and one example upload URL so the parser can be adjusted without changing playback.
+**API caveat:** The old ccHost API is not perfectly uniform across uploads. This version searches with the default JSON dataview (which includes per-upload `files[]`) and only requests `dataview=files` when entries need extra file details. ccMixter currently returns malformed oversized responses for larger result pages, so the plugin requests three uploads per page and fetches additional pages as needed. Uploads without a usable direct audio link are omitted rather than shown as broken results. If a real ccMixter search returns no audio despite visible tracks on the website, please provide the search terms and one example upload URL so the parser can be adjusted without changing playback.
 
 Sources: [ccMixter Query API 2.0](https://ccmixter.org/query-api), [ccMixter site](https://ccmixter.org).
