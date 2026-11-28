@@ -44,10 +44,10 @@ for name, url in requests.items():
                             good = []
                             for upload in data:
                                 for file in upload.get("files", []):
-                                    name = file.get("file_name", "").lower()
+                                    filename = file.get("file_name", "").lower()
                                     url = file.get("download_url", "")
-                                    if any(name.endswith("." + e) for e in ["mp3","wav","flac","ogg","aiff","aif"]):
-                                        good.append((name, urlsplit(url).scheme, urlsplit(url).netloc))
+                                    if any(filename.endswith("." + e) for e in ["mp3","wav","flac","ogg","aiff","aif"]):
+                                        good.append((filename, urlsplit(url).scheme, urlsplit(url).netloc))
                             print("playable total:", len(good), "schemes:", dict(Counter(x[1] for x in good)), "audio extensions:", dict(Counter(x[0].rsplit(".",1)[-1] for x in good)), flush=True)
                             if name == "ccm-tag-3":
                                 from urllib.request import Request
