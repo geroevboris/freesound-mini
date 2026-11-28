@@ -8,6 +8,8 @@ import time
 requests = {
     "ccm-search-default": "https://ccmixter.org/api/query?f=json&reqtags=acappella&limit=3",
     "ccm-search-info": "https://ccmixter.org/api/query?f=json&dataview=info&reqtags=acappella&limit=3",
+    "ccm-plugin-query": "https://ccmixter.org/api/query?f=json&tags=acappella&type=all&limit=35&offset=0&sort=date&ord=desc",
+    "ccm-female-query": "https://ccmixter.org/api/query?f=json&tags=acappella+female_vocals&type=all&limit=35",
     "ccm-files-by-id": "https://ccmixter.org/api/query?f=json&dataview=files&ids=69671",
     "fs-new-endpoint": "https://freesound.org/apiv2/search/?query=piano",
     "fs-old-endpoint": "https://freesound.org/apiv2/search/text/?query=piano",
@@ -31,6 +33,17 @@ for name, url in requests.items():
                     row = data[0]
                     if isinstance(row, dict):
                         print("entry keys:", sorted(row), flush=True)
+                        if isinstance(row.get("files"), list):
+                            from urllib.parse import urlsplit
+                            from collections import Counter
+                            good = []
+                            for upload in data:
+                                for file in upload.get("files", []):
+                                    name = file.get("file_name", "").lower()
+                                    url = file.get("download_url", "")
+                                    if any(name.endswith("." + e) for e in ["mp3","wav","flac","ogg","aiff","aif"]):
+                                        good.append((name, urlsplit(url).scheme, urlsplit(url).netloc))
+                            print("playable total:", len(good), "schemes:", dict(Counter(x[1] for x in good)), "audio extensions:", dict(Counter(x[0].rsplit(".",1)[-1] for x in good)), flush=True)
                         for field in ["files", "file", "download_url", "file_url"]:
                             if field in row:
                                 v = row[field]
